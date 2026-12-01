@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Emberfall — 3D Sword Run</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html,body { width:100%; height:100%; overflow:hidden; background:#0b1020; font-family:'Segoe UI', system-ui, sans-serif; }
+  #game { position:fixed; inset:0; }
+  canvas { display:block; }
+  #hud { position:fixed; top:0; left:0; right:0; display:flex; justify-content:space-between; align-items:flex-start; padding:14px 18px; pointer-events:none; z-index:10; }
+  .hud-panel { background:rgba(10,14,30,.62); border:1px solid rgba(255,255,255,.14); border-radius:12px; padding:10px 16px; color:#fff; backdrop-filter:blur(6px); box-shadow:0 4px 18px rgba(0,0,0,.35); }
+  .hud-label { font-size:10px; letter-spacing:2px; text-transform:uppercase; color:#9fb2d8; }
+  .hud-value { font-size:22px; font-weight:700; line-height:1.15; }
+  #health-bar { width:170px; height:12px; background:rgba(255,255,255,.12); border-radius:6px; overflow:hidden; margin-top:6px; }
+  #health-fill { height:100%; width:100%; background:linear-gradient(90deg,#ff5a5a,#ffb347); border-radius:6px; transition:width .25s; }
+  .hud-group { display:flex; gap:10px; }
+  #crosshair { position:fixed; left:50%; top:50%; width:6px; height:6px; margin:-3px 0 0 -3px; border-radius:50%; background:rgba(255,255,255,.55); z-index:9; pointer-events:none; }
+  #overlay { position:fixed; inset:0; z-index:20; display:flex; align-items:center; justify-content:center; background:radial-gradient(ellipse at center, rgba(20,28,58,.82), rgba(5,8,18,.94)); backdrop-filter:blur(4px); transition:opacity .4s; }
+  #overlay.hidden { opacity:0; pointer-events:none; }
+  .card { text-align:center; color:#fff; max-width:560px; padding:40px 48px; background:rgba(14,20,40,.75); border:1px solid rgba(255,255,255,.16); border-radius:20px; box-shadow:0 20px 60px rgba(0,0,0,.5); }
+  .card h1 { font-size:44px; letter-spacing:3px; background:linear-gradient(180deg,#ffe9a8,#ff9d4d); -webkit-background-clip:text; background-clip:text; color:transparent; text-shadow:0 0 30px rgba(255,170,60,.25); }
+  .card h2 { font-size:15px; letter-spacing:4px; color:#8fd3ff; text-transform:uppercase; margin:6px 0 18px; }
+  .card p { color:#c6d2ea; font-size:14px; line-height:1.7; margin-bottom:14px; }
+  .keys { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin:16px 0 22px; }
+  .key { background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.22); border-bottom-width:3px; border-radius:8px; padding:6px 12px; font-size:12px; color:#e8eefc; }
+  .btn { display:inline-block; cursor:pointer; user-select:none; background:linear-gradient(180deg,#ffb347,#ff7a3d); color:#2a1400; font-weight:800; letter-spacing:2px; padding:14px 42px; border-radius:12px; font-size:16px; box-shadow:0 6px 24px rgba(255,140,50,.4); transition:transform .15s; }
+  .btn:hover { transform:scale(1.05); }
+  #toast { position:fixed; bottom:90px; left:50%; transform:translateX(-50%); color:#ffe9a8; font-size:15px; font-weight:600; letter-spacing:1px; text-shadow:0 2px 8px #000; z-index:11; opacity:0; transition:opacity .3s; pointer-events:none; }
+  #vignette { position:fixed; inset:0; pointer-events:none; z-index:8; box-shadow:inset 0 0 140px rgba(0,0,0,.55); }
+  #dmg-flash { position:fixed; inset:0; pointer-events:none; z-index:12; background:radial-gradient(ellipse at center, transparent 55%, rgba(255,30,30,.45)); opacity:0; transition:opacity .12s; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<div id="vignette"></div>
+<div id="dmg-flash"></div>
+<div id="crosshair"></div>
+<div id="hud">
+  <div class="hud-panel">
+    <div class="hud-label">Health</div>
+    <div id="health-bar"><div id="health-fill"></div></div>
+  </div>
+  <div class="hud-group">
+    <div class="hud-panel"><div class="hud-label">Coins</div><div class="hud-value" id="hud-coins">0</div></div>
+    <div class="hud-panel"><div class="hud-label">Defeated</div><div class="hud-value" id="hud-kills">0</div></div>
+    <div class="hud-panel"><div class="hud-label">Time</div><div class="hud-value" id="hud-time">0:00</div></div>
+  </div>
+</div>
+<div id="toast"></div>
+<div id="overlay">
+  <div class="card" id="overlay-card">
+    <h1>EMBERFALL</h1>
+    <h2>Sword Run</h2>
+    <p>Cross the shattered sky-bridge, slay the Ember Guard, and reach the shrine at the far end.</p>
+    <div class="keys">
+      <span class="key">WASD / Arrows — Move</span>
+      <span class="key">Space — Jump</span>
+      <span class="key">Shift — Dash</span>
+      <span class="key">Click / J / E — Slash</span>
+      <span class="key">R — Restart</span>
+    </div>
+    <div class="btn" id="start-btn">ENTER THE BRIDGE</div>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+// ============ RENDERER / SCENE ============
+const container = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87b5e0);
+scene.fog = new THREE.Fog(0x87b5e0, 55, 150);
+
+const camera = new THREE.PerspectiveCamera(58, innerWidth/innerHeight, 0.1, 400);
+
+// ============ LIGHTS ============
+const hemi = new THREE.HemisphereLight(0xbfd9ff, 0x3a2f28, 0.85);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 120;
+sun.shadow.camera.left = -35; sun.shadow.camera.right = 35;
+sun.shadow.camera.top = 35; sun.shadow.camera.bottom = -35;
+sun.shadow.bias = -0.0004;
+scene.add(sun); scene.add(sun.target);
+const rim = new THREE.DirectionalLight(0x88aaff, 0.5);
+rim.position.set(-30, 20, -40);
+scene.add(rim);
+
+// ============ SKY DOME / SUN SPHERE ============
+const skyGeo = new THREE.SphereGeometry(300, 24, 16);
+const skyMat = new THREE.MeshBasicMaterial({ color:0x87b5e0, side:THREE.BackSide, fog:false });
+scene.add(new THREE.Mesh(skyGeo, skyMat));
+const sunBall = new THREE.Mesh(new THREE.SphereGeometry(14, 16, 16), new THREE.MeshBasicMaterial({ color:0xfff3c4, fog:false }));
+sunBall.position.set(80, 90, -160);
+scene.add(sunBall);
+
+// ============ GROUND (void below) ============
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(600, 600),
+  new THREE.MeshStandardMaterial({ color:0x2c3a2e, roughness:1 })
+);
+ground.rotation.x = -Math.PI/2;
+ground.position.y = -14;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ============ COURSE ============
+// platforms: {x,y,z,w,d}  (y = top surface height)
+const PLATFORMS = [
+  { x:0,   y:0,  z:0,    w:12, d:12 },
+  { x:0,   y:1.5,z:-13,  w:8,  d:8  },
+  { x:-6,  y:3,  z:-24,  w:7,  d:7  },
+  { x:2,   y:4.5,z:-34,  w:7,  d:7  },
+  { x:8,   y:6,  z:-45,  w:6,  d:6  },
+  { x:0,   y:7.5,z:-56,  w:9,  d:9  },
+  { x:-7,  y:9,  z:-68,  w:7,  d:7  },
+  { x:0,   y:10.5,z:-80, w:8,  d:8  },
+  { x:7,   y:12, z:-91,  w:6,  d:6  },
+  { x:0,   y:13.5,z:-103,w:14, d:12 },
+];
+const platformMeshes = [];
+const platMat = new THREE.MeshStandardMaterial({ color:0x8a6f4d, roughness:0.9 });
+const platTopMat = new THREE.MeshStandardMaterial({ color:0x5f8f5a, roughness:0.85 });
+const platSideMat = new THREE.MeshStandardMaterial({ color:0x6b543a, roughness:0.95 });
+
+for (const p of PLATFORMS) {
+  const g = new THREE.Group();
+  const top = new THREE.Mesh(new THREE.BoxGeometry(p.w, 0.6, p.d), platTopMat);
+  top.position.y = p.y - 0.3;
+  top.castShadow = true; top.receiveShadow = true;
+  const base = new THREE.Mesh(new THREE.BoxGeometry(p.w*0.82, 6, p.d*0.82), platSideMat);
+  base.position.y = p.y - 3.3;
+  base.castShadow = true;
+  g.add(top, base);
+  g.position.set(p.x, 0, p.z);
+  scene.add(g);
+  platformMeshes.push(g);
+}
+
+// decorative floating rocks
+const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+const rockMat = new THREE.MeshStandardMaterial({ color:0x5a5f6e, roughness:1 });
+for (let i=0;i<26;i++){
+  const r = new THREE.Mesh(rockGeo, rockMat);
+  const s = 0.6 + Math.random()*2.2;
+  r.scale.setScalar(s);
+  r.position.set((Math.random()-0.5)*70, -6 + Math.random()*16, -Math.random()*120);
+  r.rotation.set(Math.random()*3, Math.random()*3, Math.random()*3);
+  r.castShadow = true;
+  scene.add(r);
+}
+
+// ============ COINS ============
+const COIN_SPOTS = [
+  [0,1.2,-6],[0,3.2,-13],[-6,4.7,-24],[2,6.2,-34],[8,7.7,-45],[0,9.2,-56],
+  [-7,10.7,-68],[0,12.2,-80],[7,13.7,-91],[0,15.2,-103],[-3,2.2,-18],[4,5.2,-40],[-3,8.7,-62],[3,11.7,-86]
+];
+const coinGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.12, 20);
+const coinMat = new THREE.MeshStandardMaterial({ color:0xffd24a, emissive:0xa86e00, emissiveIntensity:0.7, metalness:0.8, roughness:0.25 });
+const coins = COIN_SPOTS.map(([x,y,z]) => {
+  const m = new THREE.Mesh(coinGeo, coinMat);
+  m.rotation.x = Math.PI/2;
+  m.position.set(x,y,z);
+  m.castShadow = true;
+  scene.add(m);
+  return { mesh:m, taken:false, baseY:y };
+});
+
+// ============ PORTAL / SHRINE ============
+const portalGroup = new THREE.Group();
+const pillarMat = new THREE.MeshStandardMaterial({ color:0x3d4a6b, roughness:0.6, metalness:0.3 });
+for (const sx of [-2.4, 2.4]) {
+  const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 4.6, 0.9), pillarMat);
+  pillar.position.set(sx, 2.3, 0);
+  pillar.castShadow = true;
+  portalGroup.add(pillar);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.5, 1.3), new THREE.MeshStandardMaterial({ color:0xffd24a, emissive:0x8a5a00, emissiveIntensity:0.6, metalness:0.7, roughness:0.3 }));
+  cap.position.set(sx, 4.85, 0);
+  portalGroup.add(cap);
+}
+const arch = new THREE.Mesh(new THREE.BoxGeometry(5.7, 0.7, 1.1), pillarMat);
+arch.position.set(0, 5.2, 0); arch.castShadow = true;
+portalGroup.add(arch);
+const portalRing = new THREE.Mesh(
+  new THREE.TorusGeometry(1.7, 0.22, 12, 40),
+  new THREE.MeshStandardMaterial({ color:0x7df9ff, emissive:0x22d3ee, emissiveIntensity:1.6, metalness:0.4, roughness:0.2 })
+);
+portalRing.position.set(0, 2.6, 0);
+portalGroup.add(portalRing);
+const portalDisc = new THREE.Mesh(
+  new THREE.CircleGeometry(1.55, 32),
+  new THREE.MeshBasicMaterial({ color:0x9ff3ff, transparent:true, opacity:0.55, side:THREE.DoubleSide })
+);
+portalDisc.position.set(0, 2.6, 0);
+portalGroup.add(portalDisc);
+const portalLight = new THREE.PointLight(0x55e0ff, 30, 18);
+portalLight.position.set(0, 2.6, 0);
+portalGroup.add(portalLight);
+portalGroup.position.set(0, 13.5, -106);
+scene.add(portalGroup);
+
+// ============ PLAYER ============
+function makeCharacter(bodyColor, accentColor, isEnemy) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color:bodyColor, roughness:0.6 });
+  const accent = new THREE.MeshStandardMaterial({ color:accentColor, roughness:0.4, metalness:0.5 });
+  const skin = new THREE.MeshStandardMaterial({ color:0xe8b98a, roughness:0.7 });
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.0, 0.5), mat);
+  torso.position.y = 1.35; torso.castShadow = true;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.55), skin);
+  head.position.y = 2.15; head.castShadow = true;
+  const helm = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.28, 0.65), accent);
+  helm.position.y = 2.5; helm.castShadow = true;
+
+  const legL = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.85, 0.34), mat);
+  legL.geometry.translate(0, -0.425, 0);
+  legL.position.set(-0.22, 0.85, 0); legL.castShadow = true;
+  const legR = legL.clone(); legR.position.x = 0.22;
+
+  const armL = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.75, 0.3), mat);
+  armL.geometry.translate(0, -0.375, 0);
+  armL.position.set(-0.58, 1.72, 0); armL.castShadow = true;
+
+  // right arm + sword group
+  const armRGroup = new THREE.Group();
+  armRGroup.position.set(0.58, 1.72, 0);
+  const armR = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.75, 0.3), mat);
+  armR.geometry.translate(0, -0.375, 0);
+  armR.castShadow = true;
+  armRGroup.add(armR);
+  const swordGroup = new THREE.Group();
+  swordGroup.position.set(0, -0.78, 0);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.5, 0.05), new THREE.MeshStandardMaterial({ color:0xdfe8f2, metalness:0.9, roughness:0.15, emissive:0x223344, emissiveIntensity:0.3 }));
+  blade.position.y = -0.85; blade.castShadow = true;
+  const guard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.16), accent);
+  guard.position.y = -0.12;
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.1), new THREE.MeshStandardMaterial({ color:0x3a2a1a, roughness:0.8 }));
+  grip.position.y = 0.05;
+  swordGroup.add(blade, guard, grip);
+  armRGroup.add(swordGroup);
+
+  g.add(torso, head, helm, legL, legR, armL, armRGroup);
+  return { group:g, legL, legR, armL, armRGroup, swordGroup, torso, head, helm, mat, accent };
+}
+
+const playerChar = makeCharacter(0x2f6fd0, 0xffd24a, false);
+scene.add(playerChar.group);
+
+const player = {
+  pos: new THREE.Vector3(0, 0, 4),
+  vel: new THREE.Vector3(),
+  vy: 0,
+  onGround: true,
+  facing: 0,           // yaw
+  hp: 5, maxHp: 5,
+  invuln: 0,
+  swingT: -1,          // -1 = not swinging
+  swingCd: 0,
+  dashT: 0, dashCd: 0,
+  walkPhase: 0,
+  dead: false,
+};
+
+// ============ ENEMIES ============
+const ENEMY_DEFS = [
+  { x:0,  y:1.5, z:-13,  range:2.5, axis:'x' },
+  { x:-6, y:3,   z:-24,  range:2.2, axis:'z' },
+  { x:2,  y:4.5, z:-34,  range:2.2, axis:'x' },
+  { x:8,  y:6,   z:-45,  range:1.8, axis:'z' },
+  { x:0,  y:7.5, z:-56,  range:3.0, axis:'x' },
+  { x:-7, y:9,   z:-68,  range:2.2, axis:'z' },
+  { x:0,  y:10.5,z:-80,  range:2.6, axis:'x' },
+  { x:7,  y:12,  z:-91,  range:1.8, axis:'z' },
+];
+const enemies = [];
+for (const def of ENEMY_DEFS) {
+  const ch = makeCharacter(0x8a2f2f, 0x1a1a1a, true);
+  ch.group.position.set(def.x, def.y, def.z);
+  scene.add(ch.group);
+  enemies.push({
+    ...ch,
+    home: new THREE.Vector3(def.x, def.y, def.z),
+    axis: def.axis, range: def.range,
+    t: Math.random()*Math.PI*2,
+    dir: 1,
+    hp: 2,
+    state: 'patrol',
+    stateT: 0,
+    vel: new THREE.Vector3(),
+    vy: 0,
+    onGround: true,
+    walkPhase: Math.random()*6,
+    flash: 0,
+    dead: false,
+    attackDidHit: false,
+  });
+}
+
+// ============ PARTICLES ============
+const particles = [];
+const particleGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+function spawnParticles(pos, color, count, speed) {
+  for (let i=0;i<count;i++){
+    const m = new THREE.Mesh(particleGeo, new THREE.MeshBasicMaterial({ color }));
+    m.position.copy(pos);
+    const v = new THREE.Vector3((Math.random()-0.5), Math.random()*0.9+0.3, (Math.random()-0.5)).normalize().multiplyScalar(speed*(0.5+Math.random()*0.8));
+    scene.add(m);
+    particles.push({ mesh:m, vel:v, life:0.6 + Math.random()*0.3 });
+  }
+}
+
+// ============ AUDIO ============
+let audioCtx = null;
+function ensureAudio(){ if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); }
+function tone(freq, dur, type, vol, slideTo) {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audioCtx.destination);
+  o.start(t); o.stop(t + dur);
+}
+function noiseBurst(dur, vol, filterFreq, type='bandpass') {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime;
+  const len = Math.floor(audioCtx.sampleRate * dur);
+  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i=0;i<len;i++) data[i] = Math.random()*2-1;
+  const src = audioCtx.createBufferSource(); src.buffer = buf;
+  const f = audioCtx.createBiquadFilter(); f.type = type; f.frequency.value = filterFreq; f.Q.value = 1.2;
+  const g = audioCtx.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f).connect(g).connect(audioCtx.destination);
+  src.start(t);
+}
+const sfx = {
+  whoosh(){ noiseBurst(0.22, 0.35, 1800); },
+  clang(){ tone(220, 0.18, 'square', 0.22, 90); noiseBurst(0.12, 0.3, 3200, 'highpass'); tone(1400, 0.08, 'triangle', 0.12); },
+  jump(){ tone(280, 0.22, 'sine', 0.25, 620); },
+  coin(){ tone(880, 0.09, 'sine', 0.22); setTimeout(()=>tone(1320, 0.16, 'sine', 0.22), 70); },
+  hurt(){ tone(160, 0.3, 'sawtooth', 0.3, 60); },
+  dash(){ noiseBurst(0.18, 0.22, 900); },
+  enemyDie(){ tone(320, 0.4, 'sawtooth', 0.25, 50); noiseBurst(0.3, 0.2, 500); },
+  win(){ [523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,0.35,'triangle',0.25), i*140)); },
+  lose(){ [400,300,220,150].forEach((f,i)=>setTimeout(()=>tone(f,0.4,'sawtooth',0.2), i*180)); },
+};
+
+// ============ INPUT ============
+const keys = {};
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+  if (e.code === 'KeyR') restart();
+  if (e.code === 'KeyJ' || e.code === 'KeyE') trySwing();
+});
+addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('mousedown', e => { if (e.button === 0 && state === 'playing') trySwing(); });
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ============ GAME STATE ============
+let state = 'menu'; // menu | playing | won | lost
+let coinsCollected = 0, kills = 0, elapsed = 0;
+let shake = 0;
+const overlay = document.getElementById('overlay');
+const overlayCard = document.getElementById('overlay-card');
+const toast = document.getElementById('toast');
+const dmgFlash = document.getElementById('dmg-flash');
+
+function showToast(msg){
+  toast.textContent = msg;
+  toast.style.opacity = 1;
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(()=>toast.style.opacity = 0, 1600);
+}
+
+function updateHUD(){
+  document.getElementById('hud-coins').textContent = coinsCollected;
+  document.getElementById('hud-kills').textContent = kills;
+  const m = Math.floor(elapsed/60), s = Math.floor(elapsed%60);
+  document.getElementById('hud-time').textContent = m + ':' + String(s).padStart(2,'0');
+  document.getElementById('health-fill').style.width = (Math.max(0,player.hp)/player.maxHp*100) + '%';
+}
+
+function setOverlay(html){
+  overlayCard.innerHTML = html;
+  overlay.classList.remove('hidden');
+  const btn = document.getElementById('start-btn');
+  if (btn) btn.addEventListener('click', startGame);
+}
+
+function startGame(){
+  ensureAudio();
+  overlay.classList.add('hidden');
+  state = 'playing';
+}
+
+function restart(){
+  // reset player
+  player.pos.set(0, 0, 4); player.vel.set(0,0,0); player.vy = 0;
+  player.hp = player.maxHp; player.invuln = 0; player.swingT = -1; player.swingCd = 0;
+  player.dashT = 0; player.dashCd = 0; player.dead = false; player.facing = Math.PI;
+  // reset coins
+  for (const c of coins){ c.taken = false; c.mesh.visible = true; }
+  // reset enemies
+  for (const e of enemies){
+    e.dead = false; e.hp = 2; e.state = 'patrol'; e.stateT = 0;
+    e.group.visible = true;
+    e.group.position.copy(e.home);
+    e.vel.set(0,0,0); e.vy = 0; e.flash = 0;
+    e.mat.emissive = new THREE.Color(0x000000);
+    e.mat.emissiveIntensity = 0;
+  }
+  coinsCollected = 0; kills = 0; elapsed = 0; shake = 0;
+  for (const p of particles){ scene.remove(p.mesh); }
+  particles.length = 0;
+  state = 'playing';
+  overlay.classList.add('hidden');
+  updateHUD();
+}
+
+function winGame(){
+  state = 'won';
+  sfx.win();
+  const m = Math.floor(elapsed/60), s = Math.floor(elapsed%60);
+  setOverlay(`
+    <h1>VICTORY</h1>
+    <h2>The Shrine is Yours</h2>
+    <p>Time: ${m}:${String(s).padStart(2,'0')} &nbsp;•&nbsp; Coins: ${coinsCollected}/${coins.length} &nbsp;•&nbsp; Guards Slain: ${kills}</p>
+    <div class="btn" id="start-btn">PLAY AGAIN (R)</div>`);
+}
+
+function loseGame(){
+  state = 'lost';
+  sfx.lose();
+  setOverlay(`
+    <h1>FALLEN</h1>
+    <h2>The Bridge Claims Another</h2>
+    <p>Coins: ${coinsCollected}/${coins.length} &nbsp;•&nbsp; Guards Slain: ${kills} &nbsp;•&nbsp; Survived ${Math.floor(elapsed)}s</p>
+    <div class="btn" id="start-btn">TRY AGAIN (R)</div>`);
+}
+
+// ============ SWING / COMBAT ============
+function trySwing(){
+  if (state !== 'playing' || player.dead) return;
+  if (player.swingCd > 0) return;
+  player.swingT = 0;
+  player.swingCd = 0.45;
+  sfx.whoosh();
+}
+
+function doSwingHit(){
+  const origin = player.pos.clone(); origin.y += 1.4;
+  const dir = new THREE.Vector3(Math.sin(player.facing), 0, Math.cos(player.facing));
+  let hitAny = false;
+  for (const e of enemies){
+    if (e.dead) continue;
+    const ep = e.group.position;
+    const d = new THREE.Vector3(ep.x - origin.x, 0, ep.z - origin.z);
+    const dist = d.length();
+    if (dist < 2.4 && d.normalize().dot(dir) > 0.25){
+      hitAny = true;
+      e.hp -= 1;
+      e.flash = 0.18;
+      e.mat.emissive = new THREE.Color(0xffffff);
+      e.mat.emissiveIntensity = 0.9;
+      e.vel.x = dir.x * 9; e.vel.z = dir.z * 9; e.vy = 5;
+      e.state = 'hurt'; e.stateT = 0.35;
+      spawnParticles(new THREE.Vector3(ep.x, ep.y + 1.4, ep.z), 0xffd24a, 10, 6);
+      shake = Math.max(shake, 0.35);
+      if (e.hp <= 0){
+        e.dead = true;
+        kills++;
+        sfx.enemyDie();
+        spawnParticles(new THREE.Vector3(ep.x, ep.y + 1.2, ep.z), 0xff5544, 18, 8);
+        showToast('Guard defeated!');
+      } else {
+        sfx.clang();
+      }
+    }
+  }
+  if (hitAny) updateHUD();
+}
+
+function damagePlayer(amount, fromPos){
+  if (player.invuln > 0 || player.dead) return;
+  player.hp -= amount;
+  player.invuln = 1.1;
+  sfx.hurt();
+  dmgFlash.style.opacity = 1;
+  setTimeout(()=>dmgFlash.style.opacity = 0, 160);
+  shake = Math.max(shake, 0.5);
+  const dir = new THREE.Vector3(player.pos.x - fromPos.x, 0, player.pos.z - fromPos.z).normalize();
+  player.vel.x = dir.x * 8; player.vel.z = dir.z * 8; player.vy = 6;
+  spawnParticles(new THREE.Vector3(player.pos.x, player.pos.y + 1.4, player.pos.z), 0xff4444, 10, 6);
+  updateHUD();
+  if (player.hp <= 0){
+    player.dead = true;
+    loseGame();
+  }
+}
+
+// ============ PHYSICS HELPERS ============
+function platformAt(x, z){
+  let best = null;
+  for (const p of PLATFORMS){
+    if (Math.abs(x - p.x) <= p.w/2 && Math.abs(z - p.z) <= p.d/2){
+      if (!best || p.y > best.y) best = p;
+    }
+  }
+  return best;
+}
+
+// ============ MAIN LOOP ============
+const clock = new THREE.Clock();
+const camTarget = new THREE.Vector3();
+
+function animate(){
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  if (state === 'playing'){
+    elapsed += dt;
+    updatePlayer(dt);
+    updateEnemies(dt);
+    updateCoins(t);
+    updatePortal(t);
+    checkPortal();
+    updateHUD();
+  }
+
+  updateParticles(dt);
+  updateCamera(dt);
+  updateSun();
+
+  // portal idle animation always
+  portalRing.rotation.z = t * 1.4;
+  portalDisc.material.opacity = 0.4 + Math.sin(t*3)*0.2;
+  portalLight.intensity = 26 + Math.sin(t*4)*8;
+
+  renderer.render(scene, camera);
+}
+
+function updatePlayer(dt){
+  const p = player;
+  if (p.dead) return;
+
+  // input direction (camera-relative, camera looks down -Z)
+  let ix = 0, iz = 0;
+  if (keys['KeyW'] || keys['ArrowUp']) iz -= 1;
+  if (keys['KeyS'] || keys['ArrowDown']) iz += 1;
+  if (keys['KeyA'] || keys['ArrowLeft']) ix -= 1;
+  if (keys['KeyD'] || keys['ArrowRight']) ix += 1;
+  const moving = (ix !== 0 || iz !== 0);
+  if (moving){
+    const len = Math.hypot(ix, iz); ix/=len; iz/=len;
+    p.facing = Math.atan2(ix, iz);
+  }
+
+  // dash
+  p.dashCd -= dt;
+  if (keys['ShiftLeft'] || keys['ShiftRight']){
+    if (p.dashCd <= 0 && p.dashT <= 0 && moving){
+      p.dashT = 0.22; p.dashCd = 1.1;
+      sfx.dash();
+      spawnParticles(new THREE.Vector3(p.pos.x, p.pos.y + 0.6, p.pos.z), 0x8fd3ff, 8, 4);
+    }
+  }
+  let speed = 7;
+  if (p.dashT > 0){
+    p.dashT -= dt;
+    speed = 17;
+  }
+
+  // horizontal velocity
+  const targetVx = moving ? ix * speed : 0;
+  const targetVz = moving ? iz * speed : 0;
+  const accel = p.onGround ? 40 : 14;
+  p.vel.x += (targetVx - p.vel.x) * Math.min(1, accel * dt);
+  p.vel.z += (targetVz - p.vel.z) * Math.min(1, accel * dt);
+
+  // jump
+  if (keys['Space'] && p.onGround){
+    p.vy = 12.5;
+    p.onGround = false;
+    sfx.jump();
+    spawnParticles(new THREE.Vector3(p.pos.x, p.pos.y + 0.1, p.pos.z), 0xffffff, 6, 3);
+    keys['Space'] = false; // require re-press
+  }
+
+  // gravity
+  p.vy -= 32 * dt;
+  p.pos.x += p.vel.x * dt;
+  p.pos.z += p.vel.z * dt;
+  p.pos.y += p.vy * dt;
+
+  // platform collision
+  const plat = platformAt(p.pos.x, p.pos.z);
+  p.onGround = false;
+  if (plat && p.vy <= 0 && p.pos.y <= plat.y && p.pos.y > plat.y - 1.6){
+    p.pos.y = plat.y;
+    p.vy = 0;
+    p.onGround = true;
+  }
+
+  // fell off
+  if (p.pos.y < -12){
+    p.hp = 0;
+    p.dead = true;
+    loseGame();
+    return;
+  }
+
+  // swing timing
+  p.swingCd -= dt;
+  if (p.swingT >= 0){
+    p.swingT += dt;
+    if (p.swingT >= 0.12 && p.swingT - dt < 0.12) doSwingHit();
+    if (p.swingT >= 0.32) p.swingT = -1;
+  }
+
+  p.invuln -= dt;
+
+  // visuals
+  const g = playerChar.group;
+  g.position.copy(p.pos);
+  g.rotation.y = p.facing;
+
+  // walk cycle
+  if (moving && p.onGround){
+    p.walkPhase += dt * (p.dashT > 0 ? 22 : 13);
+  } else if (!p.onGround){
+    p.walkPhase = 0;
+  }
+  const swing = Math.sin(p.walkPhase) * (moving && p.onGround ? 0.75 : 0);
+  playerChar.legL.rotation.x = swing;
+  playerChar.legR.rotation.x = -swing;
+  playerChar.armL.rotation.x = -swing * 0.8;
+
+  // sword arm
+  if (p.swingT >= 0){
+    const k = p.swingT / 0.32;
+    playerChar.armRGroup.rotation.x = -2.6 + k * 3.4;
+    playerChar.armRGroup.rotation.y = -0.6 + k * 1.2;
+  } else {
+    playerChar.armRGroup.rotation.x = Math.sin(p.walkPhase) * (moving && p.onGround ? 0.5 : 0);
+    playerChar.armRGroup.rotation.y = 0;
+  }
+
+  // jump pose
+  if (!p.onGround){
+    playerChar.legL.rotation.x = 0.5;
+    playerChar.legR.rotation.x = -0.35;
+  }
+
+  // invuln blink
+  g.visible = p.invuln > 0 ? (Math.floor(t * 18) % 2 === 0) : true;
+}
+
+function updateEnemies(dt){
+  for (const e of enemies){
+    if (e.dead){
+      // sink & fade
+      e.group.position.y -= dt * 2.5;
+      e.group.rotation.x += dt * 2;
+      if (e.group.position.y < e.home.y - 8) e.group.visible = false;
+      continue;
+    }
+    e.flash -= dt;
+    if (e.flash <= 0 && e.mat.emissiveIntensity > 0){
+      e.mat.emissiveIntensity = 0;
+    }
+
+    const ep = e.group.position;
+    const distToPlayer = Math.hypot(ep.x - player.pos.x, ep.z - player.pos.z);
+    const dy = Math.abs(ep.y - player.pos.y);
+
+    e.stateT -= dt;
+
+    if (e.state === 'hurt'){
+      // knockback physics
+      e.vy -= 32 * dt;
+      ep.x += e.vel.x * dt; ep.z += e.vel.z * dt; ep.y += e.vy * dt;
+      e.vel.x *= (1 - 4*dt); e.vel.z *= (1 - 4*dt);
+      const plat = platformAt(ep.x, ep.z);
+      if (plat && ep.y <= plat.y && e.vy <= 0){ ep.y = plat.y; e.vy = 0; }
+      if (e.stateT <= 0) e.state = 'patrol';
+    } else if (distToPlayer < 9 && dy < 4 && !player.dead){
+      // chase / attack
+      if (distToPlayer < 1.7 && dy < 2){
+        if (e.state !== 'attack'){
+          e.state = 'attack'; e.stateT = 0.45; e.attackDidHit = false;
+        }
+        e.stateT -= dt;
+        if (e.stateT <= 0.2 && !e.attackDidHit){
+          e.attackDidHit = true;
+          if (distToPlayer < 2.1) damagePlayer(1, ep);
+          sfx.whoosh();
+        }
+        if (e.stateT <= 0){ e.state = 'chase'; e.stateT = 0.6; }
+      } else {
+        e.state = 'chase';
+        const dir = new THREE.Vector3(player.pos.x - ep.x, 0, player.pos.z - ep.z).normalize();
+        ep.x += dir.x * 4.6 * dt;
+        ep.z += dir.z * 4.6 * dt;
+        e.walkPhase += dt * 11;
+        e.group.rotation.y = Math.atan2(dir.x, dir.z);
+      }
+    } else {
+      // patrol
+      e.t += dt * e.dir;
+      const offset = Math.sin(e.t) * e.range;
+      const target = e.axis === 'x'
+        ? new THREE.Vector3(e.home.x + offset, e.home.y, e.home.z)
+        : new THREE.Vector3(e.home.x, e.home.y, e.home.z + offset);
+      const dx = target.x - ep.x, dz = target.z - ep.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.05){
+        ep.x += (dx/d) * 2.1 * dt;
+        ep.z += (dz/d) * 2.1 * dt;
+        e.walkPhase += dt * 8;
+        e.group.rotation.y = Math.atan2(dx, dz);
+      }
+      ep.y = e.home.y;
+    }
+
+    // keep on platform bounds loosely
+    const plat = platformAt(ep.x, ep.z);
+    if (plat){
+      const hw = plat.w/2 - 0.5, hd = plat.d/2 - 0.5;
+      ep.x = THREE.MathUtils.clamp(ep.x, plat.x - hw, plat.x + hw);
+      ep.z = THREE.MathUtils.clamp(ep.z, plat.z - hd, plat.z + hd);
+      if (e.state !== 'hurt') ep.y = plat.y;
+    }
+
+    // walk animation
+    const sw = Math.sin(e.walkPhase) * 0.7;
+    e.legL.rotation.x = sw; e.legR.rotation.x = -sw;
+    e.armL.rotation.x = -sw * 0.8;
+    if (e.state === 'attack'){
+      e.armRGroup.rotation.x = -2.4 + (0.45 - Math.max(0,e.stateT)) * 6;
+    } else {
+      e.armRGroup.rotation.x = Math.sin(e.walkPhase) * 0.5;
+    }
+  }
+}
+
+function updateCoins(t){
+  for (const c of coins){
+    if (c.taken) continue;
+    c.mesh.rotation.y += 0.05;
+    c.mesh.position.y = c.baseY + Math.sin(t*2.5 + c.baseY) * 0.18;
+    const d = Math.hypot(c.mesh.position.x - player.pos.x, c.mesh.position.z - player.pos.z);
+    const dy = Math.abs(c.mesh.position.y - (player.pos.y + 1.2));
+    if (d < 1.1 && dy < 1.6){
+      c.taken = true;
+      c.mesh.visible = false;
+      coinsCollected++;
+      sfx.coin();
+      spawnParticles(c.mesh.position, 0xffd24a, 8, 4);
+      updateHUD();
+    }
+  }
+}
+
+function updatePortal(t){
+  portalGroup.position.y = 13.5 + Math.sin(t*1.5)*0.15;
+}
+
+function checkPortal(){
+  const d = Math.hypot(portalGroup.position.x - player.pos.x, portalGroup.position.z - player.pos.z);
+  const dy = Math.abs(portalGroup.position.y + 2.6 - (player.pos.y + 1.2));
+  if (d < 2.2 && dy < 3.5 && !player.dead){
+    winGame();
+  }
+}
+
+function updateParticles(dt){
+  for (let i = particles.length - 1; i >= 0; i--){
+    const p = particles[i];
+    p.life -= dt;
+    p.vel.y -= 18 * dt;
+    p.mesh.position.addScaledVector(p.vel, dt);
+    p.mesh.rotation.x += dt * 6; p.mesh.rotation.y += dt * 5;
+    p.mesh.scale.setScalar(Math.max(0.01, p.life * 1.6));
+    if (p.life <= 0){
+      scene.remove(p.mesh);
+      p.mesh.material.dispose();
+      particles.splice(i, 1);
+    }
+  }
+}
+
+function updateCamera(dt){
+  const target = new THREE.Vector3(player.pos.x, player.pos.y + 2.2, player.pos.z);
+  const desired = new THREE.Vector3(player.pos.x, player.pos.y + 6.2, player.pos.z + 10.5);
+  camera.position.lerp(desired, Math.min(1, 5 * dt));
+  camTarget.lerp(target, Math.min(1, 8 * dt));
+  if (shake > 0){
+    shake -= dt;
+    camera.position.x += (Math.random()-0.5) * shake * 0.9;
+    camera.position.y += (Math.random()-0.5) * shake * 0.9;
+  }
+  camera.lookAt(camTarget);
+}
+
+function updateSun(){
+  sun.position.set(player.pos.x + 25, player.pos.y + 40, player.pos.z + 18);
+  sun.target.position.set(player.pos.x, player.pos.y, player.pos.z);
+}
+
+// ============ START ============
+setOverlay(`
+  <h1>EMBERFALL</h1>
+  <h2>Sword Run</h2>
+  <p>Cross the shattered sky-bridge, slay the Ember Guard, and reach the shrine at the far end.</p>
+  <div class="keys">
+    <span class="key">WASD / Arrows — Move</span>
+    <span class="key">Space — Jump</span>
+    <span class="key">Shift — Dash</span>
+    <span class="key">Click / J / E — Slash</span>
+    <span class="key">R — Restart</span>
+  </div>
+  <div class="btn" id="start-btn">ENTER THE BRIDGE</div>`);
+
+updateHUD();
+animate();
+</script>
+</body>
+</html>

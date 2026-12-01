@@ -1,0 +1,10 @@
+Build a complete, playable 3D web platformer with running and sword fighting as a single standalone `index.html` file in the current directory (use Three.js via ES module CDN `https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js`).
+
+Requirements:
+- Third-person 3D hero character who can run (WASD / Arrow keys), jump (Space), dash/sprint (Shift), and perform a sword slash (Left Click or J / E) with visible swing animation and hit feedback.
+- A multi-platform 3D course with elevated platforms, gaps to jump across, coins/gems to collect, and a goal shrine/portal at the end.
+- Multiple animated 3D enemy guards patrolling platforms that chase/attack when nearby, take knockback and damage from sword hits, and can damage the player.
+- Clean HUD (health, score/coins, enemies defeated, timer), start overlay, win/game-over screen with instant restart (R), and procedural Web Audio sound effects (sword whoosh, hit clang, jump, coin pickup).
+- Crisp lighting, shadows, sky/fog, smooth follow camera, and 60fps gameplay with zero console errors.
+
+Write `index.html` in the current working directory.
